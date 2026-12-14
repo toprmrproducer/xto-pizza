@@ -132,6 +132,28 @@ async function run() {
     assert.equal(quote.data.total, 315);
     assert.equal(quote.data.deliveryFee, 0);
     assert.equal((await request('/api/checkout/quote', { ...del(1), source: 'ios' })).code, 400); // below the delivery minimum
+    // ## read 2026-12-14 codex (CHG-20261214-XTO-16): Orders still require details that are irrelevant to pricing.
+    const createsBeforeIncomplete = creates;
+    const noTable = { ...cart, mode: 'dinein', source: 'ios' };
+    const shortName = { ...cart, customer: { ...cart.customer, name: 'S' }, source: 'ios' };
+    const noAddressLine = { ...del(3), address: { ...del(3).address, line: '' }, source: 'ios' };
+    for (const [payload, total, error] of [
+      [noTable, 105, 'Table number required for dine-in'],
+      [shortName, 105, 'Name required'],
+      [noAddressLine, 315, 'Please enter your full delivery address.']
+    ]) {
+      const estimate = await request('/api/checkout/quote', payload);
+      assert.equal(estimate.code, 200);
+      assert.equal(estimate.data.total, total);
+      const start = await request('/api/checkout/start', payload);
+      assert.equal(start.code, 400);
+      assert.equal(start.data.error, error);
+    }
+    const noGPS = { ...noAddressLine, address: { line: '' } };
+    assert.match((await request('/api/checkout/quote', noGPS)).data.error, /check the delivery distance/);
+    const farAway = { ...noAddressLine, address: { ...noAddressLine.address, lat: 19 } };
+    assert.match((await request('/api/checkout/quote', farAway)).data.error, /delivers within/);
+    assert.equal(creates, createsBeforeIncomplete);
     const istart = await request('/api/checkout/start', { ...cart, source: 'ios' });
     assert.equal(istart.code, 200);
     assert.equal((await fetch(origin + '/pay/app')).status, 200);
@@ -183,7 +205,7 @@ async function run() {
     assert.equal(seed.status, 'CANCELLED');
     assert.equal(seed.refund.status, 'done');
     assert.equal(refunds.length, 2);
-    console.log('PASS: 70 release assertions using isolated synthetic Cashfree/Petpooja servers; no live credentials or external calls.');
+    console.log('PASS: checkout and release assertions using isolated synthetic Cashfree/Petpooja servers; no live credentials or external calls.');
   } finally {
     server.kill('SIGTERM');
     if (server.exitCode === null && server.signalCode === null) await new Promise((resolve) => server.once('exit', resolve));

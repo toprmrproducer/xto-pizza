@@ -563,7 +563,8 @@ function readRaw(req) {
     req.on('end', () => resolve(data));
   });
 }
-function buildDraft(body, req) {
+// ## read 2026-12-14 codex (CHG-20261214-XTO-16): Quotes price incomplete carts; payment start requires all fulfillment details.
+function buildDraft(body, req, { quoteOnly = false } = {}) {
   const mode = ['dinein', 'takeaway', 'delivery'].includes(body.mode) ? body.mode : null;
   if (!mode) return { error: 'Choose dine-in, takeaway or delivery' };
   const outlet = outlets.find((o) => o.id === body.outlet);
@@ -574,7 +575,7 @@ function buildDraft(body, req) {
   const phone = String(c.phone || '').replace(/\D/g, '').slice(-10);
   if (name.length < 2) return { error: 'Name required' };
   if (!/^[6-9]\d{9}$/.test(phone)) return { error: 'Valid 10-digit phone required' };
-  if (mode === 'dinein' && !String(c.tableNumber || '').trim()) return { error: 'Table number required for dine-in' };
+  if (!quoteOnly && mode === 'dinein' && !String(c.tableNumber || '').trim()) return { error: 'Table number required for dine-in' };
   const priced = priceOrder(body.items || []);
   if (priced.error) return { error: priced.error };
   const S = db.settings;
@@ -592,7 +593,7 @@ function buildDraft(body, req) {
     const a = body.address || {};
     const line = String(a.line || '').trim().slice(0, 240), landmark = String(a.landmark || '').trim().slice(0, 120);
     const lat = Number(a.lat), lng = Number(a.lng);
-    if (line.length < 8) return { error: 'Please enter your full delivery address.' };
+    if (!quoteOnly && line.length < 8) return { error: 'Please enter your full delivery address.' };
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return { error: 'Please tap "Use my location" so we can check the delivery distance.' };
     const geo = RIDER_HOME[outlet.id] || RIDER_HOME.shivane;
     const d = distanceKm(geo, [lat, lng]);
@@ -998,9 +999,9 @@ async function handleRequest(req, res) {
     if (!rateOk('quote:' + qip, 120, 600000)) return json(res, 429, { error: 'Too many requests. Please wait a moment.' });
     const qb = await readBody(req);
     qb.customer = Object.assign({ name: 'Guest', phone: '9000000000' }, qb.customer || {});
-    if (!String(qb.customer.name || '').trim()) qb.customer.name = 'Guest';
+    if (String(qb.customer.name || '').trim().length < 2) qb.customer.name = 'Guest';
     if (!/^[6-9]\d{9}$/.test(String(qb.customer.phone || '').replace(/\D/g, '').slice(-10))) qb.customer.phone = '9000000000';
-    const q = buildDraft(qb, req);
+    const q = buildDraft(qb, req, { quoteOnly: true });
     if (q.error) return json(res, 400, { error: q.error });
     const d = q.draft;
     return json(res, 200, { itemTotal: d.itemTotal, discount: d.coupon ? d.coupon.discount : 0, gst: d.gst, deliveryFee: d.deliveryFee, total: d.total, distanceKm: d.address ? d.address.distanceKm : null });
